@@ -105,6 +105,16 @@
   .stat .num { font-size: 1.3rem; font-weight: bold; color: var(--accent); }
   .stat .label { font-size: 0.7rem; color: var(--text-soft); text-transform: uppercase; letter-spacing: 0.5px; }
 
+  .reto-banner {
+    text-align: center;
+    font-family: sans-serif;
+    font-size: 0.85rem;
+    color: var(--text-soft);
+    margin-top: -6px;
+    margin-bottom: 6px;
+  }
+  .reto-banner strong { color: var(--accent); }
+
   .toolbar {
     display: flex;
     gap: 8px;
@@ -305,7 +315,7 @@
   .btn-save { background: var(--accent); color: #fff; }
   .btn-cancel { background: var(--bg); color: var(--text); border: 1px solid var(--border) !important; }
 
-  .footer-actions { display: flex; gap: 10px; justify-content: center; margin-top: 30px; font-family: sans-serif; }
+  .footer-actions { display: flex; gap: 10px; justify-content: center; margin-top: 30px; font-family: sans-serif; flex-wrap: wrap; }
   .footer-actions button {
     background: none;
     border: none;
@@ -331,6 +341,7 @@
   </div>
 
   <div class="stats" id="stats"></div>
+  <div class="reto-banner" id="retoBanner"></div>
 
   <div class="toolbar">
     <input type="text" id="search" placeholder="Buscar por título o autor...">
@@ -348,6 +359,8 @@
   <div class="book-list" id="bookList"></div>
 
   <div class="footer-actions">
+    <button id="surpriseBtn">🎲 Sorpréndeme</button>
+    <button id="recBtn">💡 Recomiéndame</button>
     <button id="exportBtn">Exportar backup</button>
     <button id="importBtn">Importar backup</button>
     <input type="file" id="fileImport" accept="application/json">
@@ -396,6 +409,16 @@
     <div class="modal-actions">
       <button class="btn-cancel" id="cancelBtn">Cancelar</button>
       <button class="btn-save" id="saveBtn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="infoModalOverlay">
+  <div class="modal">
+    <h2 id="infoModalTitle">Info</h2>
+    <div id="infoModalBody"></div>
+    <div class="modal-actions" id="infoModalActions">
+      <button class="btn-cancel" id="infoModalCloseBtn">Cerrar</button>
     </div>
   </div>
 </div>
@@ -507,8 +530,22 @@ function renderStats() {
   `;
 }
 
+function renderRetoBanner() {
+  const year = new Date().getFullYear();
+  const count = books.filter(b =>
+    b.status === 'leido' && (!b.finishedAt || new Date(b.finishedAt).getFullYear() === year)
+  ).length;
+  const el = document.getElementById('retoBanner');
+  if (count === 0) {
+    el.textContent = '';
+    return;
+  }
+  el.innerHTML = `🎯 Reto ${year}: <strong>${count}</strong> libro${count === 1 ? '' : 's'} leído${count === 1 ? '' : 's'}`;
+}
+
 function render() {
   renderStats();
+  renderRetoBanner();
   const q = document.getElementById('search').value.trim().toLowerCase();
   let list = books.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
@@ -650,7 +687,7 @@ async function searchOpenLibrary() {
   resultsEl.innerHTML = '';
 
   try {
-    const res = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=6`);
+    const res = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=6&fields=key,title,author_name,cover_i,first_publish_year,subject`);
     if (!res.ok) throw new Error('Error de red');
     const data = await res.json();
     const docs = (data.docs || []).slice(0, 6);
@@ -682,6 +719,7 @@ async function searchOpenLibrary() {
         const d = docs[parseInt(el.dataset.idx)];
         document.getElementById('fTitle').value = d.title;
         document.getElementById('fAuthor').value = (d.author_name && d.author_name[0]) || '';
+        document.getElementById('fGenre').value = (d.subject && d.subject[0]) || '';
         selectedCoverUrl = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : '';
         resultsEl.classList.remove('open');
         statusEl.textContent = selectedCoverUrl ? 'Portada añadida ✓' : 'Datos autocompletados (sin portada disponible).';
@@ -702,6 +740,9 @@ document.getElementById('saveBtn').onclick = () => {
   const author = document.getElementById('fAuthor').value.trim();
   if (!title) { alert('El título es obligatorio'); return; }
 
+  const previous = editingId ? books.find(b => b.id === editingId) : null;
+  const prevStatus = previous ? previous.status : null;
+
   const data = {
     title,
     author,
@@ -712,6 +753,13 @@ document.getElementById('saveBtn').onclick = () => {
     coverUrl: selectedCoverUrl,
     updatedAt: Date.now()
   };
+
+  // Marca la fecha en la que se terminó, para el reto de lectura anual
+  if (data.status === 'leido' && prevStatus !== 'leido') {
+    data.finishedAt = Date.now();
+  } else if (previous && previous.finishedAt) {
+    data.finishedAt = previous.finishedAt;
+  }
 
   if (editingId) {
     const idx = books.findIndex(b => b.id === editingId);
@@ -803,6 +851,121 @@ document.getElementById('fileImport').onchange = (e) => {
   };
   reader.readAsText(file);
 };
+
+// Modal genérico de información (sorpréndeme / recomendaciones)
+function showInfoModal(title, bodyHtml) {
+  document.getElementById('infoModalTitle').textContent = title;
+  document.getElementById('infoModalBody').innerHTML = bodyHtml;
+  document.getElementById('infoModalOverlay').classList.add('open');
+}
+function hideInfoModal() {
+  document.getElementById('infoModalOverlay').classList.remove('open');
+}
+document.getElementById('infoModalCloseBtn').onclick = hideInfoModal;
+document.getElementById('infoModalOverlay').onclick = (e) => {
+  if (e.target.id === 'infoModalOverlay') hideInfoModal();
+};
+
+// Botón sorpréndeme: elige al azar algo de Pendientes o En Kindle
+document.getElementById('surpriseBtn').onclick = () => {
+  const candidatos = books.filter(b => b.status === 'pendiente' || b.status === 'kindle');
+  if (candidatos.length === 0) {
+    showInfoModal('🎲 Sorpréndeme', '<p>No tienes libros pendientes ni en Kindle ahora mismo. ¡Añade alguno primero!</p>');
+    return;
+  }
+  const elegido = candidatos[Math.floor(Math.random() * candidatos.length)];
+  const cover = elegido.coverUrl ? `<img class="cover-thumb" style="width:70px;height:100px;margin-bottom:10px;" src="${elegido.coverUrl}">` : '';
+  showInfoModal('🎲 Tu próxima lectura', `
+    ${cover}
+    <p style="font-size:1.05rem;font-weight:bold;margin:4px 0;">${escapeHtml(elegido.title)}</p>
+    <p style="color:var(--text-soft);margin:0 0 10px;">${escapeHtml(elegido.author || 'Autor desconocido')}</p>
+    <p style="font-size:0.8rem;color:var(--text-soft);">Estaba marcado como "${statusLabel(elegido.status)}".</p>
+  `);
+};
+
+// Recomendaciones basadas en tus libros mejor valorados (vía Open Library)
+document.getElementById('recBtn').onclick = () => showRecommendations();
+
+async function showRecommendations() {
+  const valorados = books.filter(b => b.status === 'leido' && b.rating >= 4);
+  const pool = valorados.length ? valorados : books.filter(b => b.status === 'leido');
+
+  if (pool.length === 0) {
+    showInfoModal('💡 Recomiéndame', '<p>Marca algún libro como Leído (y valóralo con estrellas si puedes) para recibir recomendaciones basadas en tus gustos.</p>');
+    return;
+  }
+
+  const seed = pool[Math.floor(Math.random() * pool.length)];
+
+  if (!seed.author && !seed.genre) {
+    showInfoModal('💡 Recomiéndame', `<p>Para recomendarte algo parecido a "${escapeHtml(seed.title)}", añade el autor o el género en ese libro y vuelve a intentarlo.</p>`);
+    return;
+  }
+
+  showInfoModal('💡 Recomiéndame', '<p>Buscando recomendaciones...</p>');
+
+  try {
+    let docs = [];
+    if (seed.author) {
+      const res = await fetch(`https://openlibrary.org/search.json?author=${encodeURIComponent(seed.author)}&limit=12&fields=key,title,author_name,cover_i,subject`);
+      const json = await res.json();
+      docs = json.docs || [];
+    } else if (seed.genre) {
+      const subject = seed.genre.toLowerCase().trim().replace(/\s+/g, '_');
+      const res = await fetch(`https://openlibrary.org/subjects/${encodeURIComponent(subject)}.json?limit=12`);
+      const json = await res.json();
+      docs = (json.works || []).map(w => ({
+        title: w.title,
+        author_name: [w.authors && w.authors[0] ? w.authors[0].name : ''],
+        cover_i: w.cover_id,
+        subject: [seed.genre]
+      }));
+    }
+
+    const existingTitles = new Set(books.map(b => b.title.toLowerCase()));
+    const filtered = docs.filter(d => d.title && !existingTitles.has(d.title.toLowerCase())).slice(0, 5);
+
+    if (filtered.length === 0) {
+      showInfoModal('💡 Recomiéndame', `<p>No hemos encontrado más libros parecidos a "${escapeHtml(seed.title)}" que no tengas ya. Prueba otra vez más tarde.</p>`);
+      return;
+    }
+
+    const bodyHtml = `
+      <p style="font-size:0.85rem;color:var(--text-soft);margin-bottom:10px;">Como te gustó <strong>${escapeHtml(seed.title)}</strong>, quizá te interese:</p>
+      <div class="search-results open" id="recResults">
+        ${filtered.map((d, i) => {
+          const author = (d.author_name && d.author_name[0]) || seed.author || '';
+          const cover = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-S.jpg` : '';
+          return `
+            <div class="search-result-item" data-idx="${i}">
+              ${cover ? `<img src="${cover}" alt="">` : '<div class="cover-thumb" style="width:30px;height:42px;"></div>'}
+              <div class="sr-text">
+                <div class="sr-title">${escapeHtml(d.title)}</div>
+                <div class="sr-author">${escapeHtml(author)}</div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <p style="font-size:0.75rem;color:var(--text-soft);margin-top:8px;">Toca uno para añadirlo a Pendientes.</p>
+    `;
+    showInfoModal('💡 Recomiéndame', bodyHtml);
+
+    document.querySelectorAll('#recResults .search-result-item').forEach(el => {
+      el.onclick = () => {
+        const d = filtered[parseInt(el.dataset.idx)];
+        hideInfoModal();
+        openModal();
+        document.getElementById('fTitle').value = d.title;
+        document.getElementById('fAuthor').value = (d.author_name && d.author_name[0]) || seed.author || '';
+        document.getElementById('fGenre').value = (d.subject && d.subject[0]) || seed.genre || '';
+        selectedCoverUrl = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : '';
+      };
+    });
+  } catch (err) {
+    showInfoModal('💡 Recomiéndame', '<p>No se ha podido conectar con Open Library. Inténtalo más tarde.</p>');
+  }
+}
 
 render();
 </script>
